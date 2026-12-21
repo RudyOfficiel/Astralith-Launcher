@@ -22,7 +22,9 @@ export const isTauri =
 const GAME_OWNER = "RudyOfficiel";
 const GAME_REPO = "3D-Voxel";
 const RELEASES_API_URL = `https://api.github.com/repos/${GAME_OWNER}/${GAME_REPO}/releases?per_page=50`;
-export const APP_VERSION = "1.0.0";
+const TAGS_API_URL = `https://api.github.com/repos/${GAME_OWNER}/${GAME_REPO}/tags?per_page=100`;
+const GITHUB_HEADERS = { Accept: "application/vnd.github+json" };
+export const APP_VERSION = "1.1.0";
 
 const SETTINGS_KEY = "astralith.settings.v1";
 const INSTALLED_KEY = "astralith.installed.v1";
@@ -81,6 +83,17 @@ interface ApiRelease {
   assets?: ApiAsset[];
 }
 
+interface ApiTag {
+  name?: string;
+  commit?: { sha?: string };
+}
+
+/** Garde une empreinte de commit valide (40 caractères hexadécimaux, en minuscules). */
+function cleanSha(raw: string | undefined): string | null {
+  const sha = (raw ?? "").trim().toLowerCase();
+  return /^[0-9a-f]{40}$/.test(sha) ? sha : null;
+}
+
 function pickWindowsAsset(assets: ApiAsset[]): ReleaseAsset | null {
   const find = (extension: string) =>
     assets.find(
@@ -104,10 +117,18 @@ function pickWindowsAsset(assets: ApiAsset[]): ReleaseAsset | null {
 
 async function mockListReleases(): Promise<ReleaseInfo[]> {
   let response: Response;
+  let tags: ApiTag[] = [];
   try {
-    response = await fetch(RELEASES_API_URL, {
-      headers: { Accept: "application/vnd.github+json" },
-    });
+    const [releasesResponse, tagsList] = await Promise.all([
+      fetch(RELEASES_API_URL, { headers: GITHUB_HEADERS }),
+      fetch(TAGS_API_URL, { headers: GITHUB_HEADERS })
+        .then(async (tagsResponse) =>
+          tagsResponse.ok ? ((await tagsResponse.json()) as ApiTag[]) : [],
+        )
+        .catch(() => [] as ApiTag[]),
+    ]);
+    response = releasesResponse;
+    tags = tagsList;
   } catch {
     throw new Error(NETWORK_ERROR);
   }
@@ -124,6 +145,12 @@ async function mockListReleases(): Promise<ReleaseInfo[]> {
     }
     throw new Error(`GitHub a répondu avec le code d'erreur ${response.status}.`);
   }
+  const commits = new Map<string, string>();
+  for (const tag of tags) {
+    const name = (tag.name ?? "").trim();
+    const sha = cleanSha(tag.commit?.sha);
+    if (name && sha) commits.set(name, sha);
+  }
   const raw = (await response.json()) as ApiRelease[];
   const releases: ReleaseInfo[] = raw
     .filter((release) => !release.draft && (release.tag_name ?? "").trim() !== "")
@@ -131,6 +158,7 @@ async function mockListReleases(): Promise<ReleaseInfo[]> {
       const tag = (release.tag_name ?? "").trim();
       return {
         tag,
+        commit: commits.get(tag) ?? null,
         title: (release.name ?? "").trim() || tag,
         publishedAt: release.published_at ?? "",
         prerelease: Boolean(release.prerelease),
@@ -240,6 +268,16 @@ export const ipc = {
     if (!refresh && mockReleasesCache) return mockReleasesCache;
     mockReleasesCache = await mockListReleases();
     return mockReleasesCache;
+  },
+
+  /** Application de bureau : reçoit la liste quand la vérification horaire trouve du nouveau. */
+  async onReleasesUpdated(
+    callback: (releases: ReleaseInfo[]) => void,
+  ): Promise<() => void> {
+    if (!isTauri) return () => undefined;
+    return listen<ReleaseInfo[]>("releases://updated", (event) =>
+      callback(event.payload),
+    );
   },
 
   async listInstalled(): Promise<InstalledVersion[]> {

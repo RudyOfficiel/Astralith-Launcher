@@ -13,6 +13,8 @@ export interface ReleaseAsset {
 
 export interface ReleaseInfo {
   tag: string;
+  /** Empreinte du commit GitHub de l'étiquette (40 caractères), si connue. */
+  commit: string | null;
   title: string;
   publishedAt: string;
   prerelease: boolean;

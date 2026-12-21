@@ -1,5 +1,6 @@
 //! Liste des versions d'Astralith publiées sur GitHub.
 
+use std::collections::HashMap;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -14,6 +15,9 @@ pub const GAME_REPO: &str = "3D-Voxel";
 /// Adresse de l'API GitHub qui liste les versions publiées (les brouillons sont filtrés).
 pub const RELEASES_API_URL: &str =
     "https://api.github.com/repos/RudyOfficiel/3D-Voxel/releases?per_page=50";
+/// Adresse de l'API GitHub qui liste les étiquettes du jeu (pour retrouver le commit de chaque version).
+pub const TAGS_API_URL: &str =
+    "https://api.github.com/repos/RudyOfficiel/3D-Voxel/tags?per_page=100";
 
 /// Fichier téléchargeable d'une version.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -35,6 +39,8 @@ pub struct ReleaseAsset {
 pub struct ReleaseInfo {
     /// Étiquette de la version (ex. `v0.1.2`).
     pub tag: String,
+    /// Empreinte du commit GitHub de l'étiquette (40 caractères), si connue.
+    pub commit: Option<String>,
     /// Titre lisible de la version.
     pub title: String,
     /// Date de publication au format ISO 8601.
@@ -79,6 +85,20 @@ struct ApiAsset {
     digest: Option<String>,
 }
 
+#[derive(Debug, Deserialize)]
+struct ApiTag {
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    commit: Option<ApiTagCommit>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ApiTagCommit {
+    #[serde(default)]
+    sha: String,
+}
+
 /// Transforme la réponse JSON de GitHub en liste de versions, de la plus récente à la plus ancienne.
 pub fn parse_releases(json: &str) -> Result<Vec<ReleaseInfo>, CoreError> {
     let api_releases: Vec<ApiRelease> = serde_json::from_str(json)
@@ -101,6 +121,7 @@ pub fn parse_releases(json: &str) -> Result<Vec<ReleaseInfo>, CoreError> {
                 asset: pick_windows_asset(&release.assets),
                 latest: false,
                 tag,
+                commit: None,
             }
         })
         .collect();
@@ -134,17 +155,59 @@ fn pick_windows_asset(assets: &[ApiAsset]) -> Option<ReleaseAsset> {
     })
 }
 
-/// Interroge l'API GitHub et renvoie les versions publiées d'Astralith.
-pub fn fetch_releases() -> Result<Vec<ReleaseInfo>, CoreError> {
+/// Transforme la réponse JSON de l'API `tags` en table « étiquette → commit ».
+///
+/// Seules les empreintes SHA-1 valides (40 caractères hexadécimaux) sont gardées.
+pub fn parse_tags(json: &str) -> Result<HashMap<String, String>, CoreError> {
+    let tags: Vec<ApiTag> = serde_json::from_str(json)
+        .map_err(|error| CoreError::InvalidData(format!("liste des étiquettes : {error}")))?;
+    Ok(tags
+        .into_iter()
+        .filter_map(|tag| {
+            let name = tag.name.trim().to_string();
+            let sha = clean_sha(tag.commit.as_ref()?.sha.as_str())?;
+            (!name.is_empty()).then_some((name, sha))
+        })
+        .collect())
+}
+
+/// Nettoie une empreinte de commit : 40 caractères hexadécimaux en minuscules.
+fn clean_sha(raw: &str) -> Option<String> {
+    let sha = raw.trim().to_ascii_lowercase();
+    (sha.len() == 40 && sha.chars().all(|c| c.is_ascii_hexdigit())).then_some(sha)
+}
+
+/// Ajoute à chaque version le commit de son étiquette, quand il est connu.
+fn attach_commits(releases: &mut [ReleaseInfo], commits: &HashMap<String, String>) {
+    for release in releases {
+        release.commit = commits.get(&release.tag).cloned();
+    }
+}
+
+/// Interroge une adresse de l'API GitHub et renvoie le texte de la réponse.
+fn get_json(url: &str) -> Result<String, CoreError> {
     let response = agent(Duration::from_secs(20))
-        .get(RELEASES_API_URL)
+        .get(url)
         .set("Accept", "application/vnd.github+json")
         .set("X-GitHub-Api-Version", "2022-11-28")
         .call()?;
-    let body = response
+    response
         .into_string()
-        .map_err(|error| CoreError::Network(error.to_string()))?;
-    parse_releases(&body)
+        .map_err(|error| CoreError::Network(error.to_string()))
+}
+
+/// Interroge l'API GitHub et renvoie les versions publiées d'Astralith, avec leur commit.
+///
+/// Si la liste des étiquettes ne répond pas, les versions restent disponibles sans commit.
+pub fn fetch_releases() -> Result<Vec<ReleaseInfo>, CoreError> {
+    let body = get_json(RELEASES_API_URL)?;
+    let mut releases = parse_releases(&body)?;
+    if let Ok(tags_body) = get_json(TAGS_API_URL) {
+        if let Ok(commits) = parse_tags(&tags_body) {
+            attach_commits(&mut releases, &commits);
+        }
+    }
+    Ok(releases)
 }
 
 #[cfg(test)]
@@ -242,6 +305,50 @@ mod tests {
     #[test]
     fn invalid_json_is_reported_as_invalid_data() {
         let error = parse_releases("pas du json").unwrap_err();
+        assert!(matches!(error, CoreError::InvalidData(_)));
+    }
+
+    const TAGS_SAMPLE: &str = r#"[
+      {
+        "name": "v0.1.2",
+        "commit": { "sha": "2E73E5FF7E056E21AB2287CC966248D38F3C38A1", "url": "https://example.invalid/commit" }
+      },
+      { "name": "v0.1.1", "commit": { "sha": "b0caa3157e68a3c06a0d4c61c3524a658d393958" } },
+      { "name": "v0.1.0", "commit": { "sha": "pas-un-commit" } },
+      { "name": "", "commit": { "sha": "8089c7cedc4f2c7ba14a88df86700b3e6af4daa8" } }
+    ]"#;
+
+    #[test]
+    fn parsing_tags_keeps_only_valid_commits() {
+        let commits = parse_tags(TAGS_SAMPLE).unwrap();
+        assert_eq!(commits.len(), 2);
+        assert_eq!(
+            commits.get("v0.1.2").map(String::as_str),
+            Some("2e73e5ff7e056e21ab2287cc966248d38f3c38a1")
+        );
+        assert!(commits.contains_key("v0.1.1"));
+        assert!(!commits.contains_key("v0.1.0"));
+    }
+
+    #[test]
+    fn commits_are_attached_to_their_release() {
+        let mut releases = parse_releases(SAMPLE).unwrap();
+        assert!(releases.iter().all(|release| release.commit.is_none()));
+        attach_commits(&mut releases, &parse_tags(TAGS_SAMPLE).unwrap());
+        assert_eq!(
+            releases[1].commit.as_deref(),
+            Some("2e73e5ff7e056e21ab2287cc966248d38f3c38a1")
+        );
+        assert_eq!(
+            releases[2].commit.as_deref(),
+            Some("b0caa3157e68a3c06a0d4c61c3524a658d393958")
+        );
+        assert!(releases[0].commit.is_none());
+    }
+
+    #[test]
+    fn invalid_tags_json_is_reported_as_invalid_data() {
+        let error = parse_tags("{}").unwrap_err();
         assert!(matches!(error, CoreError::InvalidData(_)));
     }
 }

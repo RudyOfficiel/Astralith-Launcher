@@ -1,6 +1,6 @@
 [package]
 name = "astralith-launcher"
-version = "1.0.0"
+version = "1.1.0"
 description = "Astralith Launcher — lanceur simple pour le jeu Astralith"
 authors = ["RudyOfficiel"]
 edition = "2021"

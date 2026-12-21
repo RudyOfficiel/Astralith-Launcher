@@ -1,6 +1,7 @@
 import {
   CalendarDays,
   Download,
+  GitCommitHorizontal,
   HardDrive,
   Loader2,
   Monitor,
@@ -9,7 +10,7 @@ import {
   TriangleAlert,
 } from "lucide-react";
 
-import { formatBytes, formatDate } from "../lib/format";
+import { formatBytes, formatDate, shortCommit } from "../lib/format";
 import type { DownloadState, ReleaseInfo } from "../types";
 import { ReleaseNotes } from "./ReleaseNotes";
 
@@ -108,6 +109,17 @@ export function DetailsPanel({
           <CalendarDays className="h-3.5 w-3.5 text-white/35" />
           {formatDate(release.publishedAt)}
         </span>
+        {release.commit && (
+          <span
+            className="inline-flex items-center gap-1.5"
+            title={`Commit ${release.commit}`}
+          >
+            <GitCommitHorizontal className="h-3.5 w-3.5 text-white/35" />
+            <span className="font-mono text-[12px]">
+              commit {shortCommit(release.commit)}
+            </span>
+          </span>
+        )}
         {release.asset && (
           <>
             <span className="inline-flex items-center gap-1.5">

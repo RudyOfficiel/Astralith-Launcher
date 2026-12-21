@@ -17,6 +17,11 @@ import type {
   Settings,
 } from "./types";
 
+/** Délai entre deux vérifications automatiques des nouvelles versions du jeu : une heure. */
+const RELEASES_CHECK_INTERVAL_MS = 60 * 60 * 1000;
+
+type ReleasesLoadMode = "initial" | "manual" | "auto";
+
 export default function App() {
   const [boot, setBoot] = useState<Bootstrap | null>(null);
   const [bootError, setBootError] = useState<string | null>(null);
@@ -63,43 +68,99 @@ export default function App() {
   }, [loadBootstrap]);
 
   // --- Liste des versions publiées sur GitHub ---
-  const loadReleases = useCallback(async (refresh: boolean) => {
-    if (refresh) setRefreshing(true);
-    else setReleasesLoading(true);
-    setReleasesError(null);
-    try {
-      const list = await ipc.listReleases(refresh);
+  const releasesRef = useRef<ReleaseInfo[]>([]);
+
+  /** Applique une nouvelle liste et signale les versions qui viennent d'apparaître. */
+  const applyReleases = useCallback(
+    (list: ReleaseInfo[], announce: boolean) => {
+      const previous = releasesRef.current;
+      releasesRef.current = list;
       setReleases(list);
-    } catch (error) {
-      setReleasesError(errorMessage(error));
-    } finally {
+      setReleasesError(null);
       setReleasesLoading(false);
       setRefreshing(false);
-    }
-  }, []);
+      if (!announce || previous.length === 0) return;
+      const known = new Set(previous.map((release) => release.tag));
+      const fresh = list.filter((release) => !known.has(release.tag));
+      if (fresh.length === 0) return;
+      const names = fresh.map((release) => release.tag).join(", ");
+      pushToast(
+        fresh.length === 1
+          ? `Nouvelle version du jeu : ${names}.`
+          : `Nouvelles versions du jeu : ${names}.`,
+      );
+    },
+    [pushToast],
+  );
+
+  const loadReleases = useCallback(
+    async (mode: ReleasesLoadMode) => {
+      if (mode === "initial") setReleasesLoading(true);
+      if (mode === "manual") setRefreshing(true);
+      if (mode !== "auto") setReleasesError(null);
+      try {
+        const list = await ipc.listReleases(mode !== "initial");
+        applyReleases(list, mode !== "initial");
+      } catch (error) {
+        setReleasesLoading(false);
+        setRefreshing(false);
+        // Une vérification automatique ratée ne cache pas une liste déjà affichée.
+        if (mode !== "auto" || releasesRef.current.length === 0) {
+          setReleasesError(errorMessage(error));
+        }
+      }
+    },
+    [applyReleases],
+  );
 
   useEffect(() => {
     if (!boot) return;
-    void loadReleases(false);
+    void loadReleases("initial");
   }, [boot, loadReleases]);
+
+  // Vérification automatique toutes les heures. En application de bureau, c'est le moteur
+  // Rust qui vérifie et envoie l'événement `releases://updated` ; l'aperçu navigateur
+  // utilise cette minuterie.
+  useEffect(() => {
+    if (!boot || isTauri) return;
+    const timer = window.setInterval(() => {
+      void loadReleases("auto");
+    }, RELEASES_CHECK_INTERVAL_MS);
+    return () => window.clearInterval(timer);
+  }, [boot, loadReleases]);
+
+  // Application de bureau : nouvelles versions trouvées par la vérification horaire.
+  useEffect(() => {
+    if (!isTauri) return;
+    let disposed = false;
+    let unlisten: (() => void) | null = null;
+    ipc
+      .onReleasesUpdated((list) => applyReleases(list, true))
+      .then((stop) => {
+        if (disposed) stop();
+        else unlisten = stop;
+      })
+      .catch(() => undefined);
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [applyReleases]);
 
   // --- Choix par défaut : version enregistrée, sinon la dernière version stable ---
   useEffect(() => {
     if (!settings?.onboardingCompleted || releases.length === 0) return;
-    setSelectedTag((current) => {
-      if (current && releases.some((release) => release.tag === current)) {
-        return current;
-      }
-      const saved = settings.selectedRelease;
-      if (saved && releases.some((release) => release.tag === saved)) {
-        return saved;
-      }
-      const preferred =
-        releases.find((release) => release.latest) ??
-        releases.find((release) => release.asset) ??
-        releases[0];
-      return preferred.tag;
-    });
+    const saved = settings.selectedRelease;
+    if (saved && releases.some((release) => release.tag === saved)) {
+      setSelectedTag(saved);
+      return;
+    }
+    // Sans choix explicite, on suit la dernière version publiée (y compris une nouvelle).
+    const preferred =
+      releases.find((release) => release.latest) ??
+      releases.find((release) => release.asset) ??
+      releases[0];
+    setSelectedTag(preferred.tag);
   }, [settings?.onboardingCompleted, settings?.selectedRelease, releases]);
 
   const installedTags = useMemo(
@@ -320,7 +381,7 @@ export default function App() {
             error={releasesError}
             disabled={downloadActive}
             onSelect={handleSelect}
-            onRefresh={() => void loadReleases(true)}
+            onRefresh={() => void loadReleases("manual")}
           />
           <DetailsPanel
             release={selectedRelease}
@@ -336,13 +397,13 @@ export default function App() {
             listError={releasesError}
             onPrimary={handlePrimary}
             onCancel={handleCancel}
-            onRetry={() => void loadReleases(true)}
+            onRetry={() => void loadReleases("manual")}
           />
         </main>
 
         <footer className="flex items-center justify-between gap-4 px-7 pb-4 pt-3.5 text-[11px] text-white/40">
           <span>
-            Versions téléchargées depuis GitHub · {boot.gameRepo}
+            Versions vérifiées chaque heure sur GitHub · {boot.gameRepo}
           </span>
           {isTauri ? (
             <span>Astralith Launcher v{boot.appVersion}</span>

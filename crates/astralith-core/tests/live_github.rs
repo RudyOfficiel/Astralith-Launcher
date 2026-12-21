@@ -19,9 +19,10 @@ fn live_fetch_releases_and_install_latest() {
     assert!(!releases.is_empty(), "au moins une version publiée");
     for release in &releases {
         println!(
-            "{} ({}) -> {:?}",
+            "{} ({}) commit {} -> {:?}",
             release.tag,
             release.published_at,
+            release.commit.as_deref().unwrap_or("?"),
             release.asset.as_ref().map(|asset| format!(
                 "{} ({} octets, sha256 {:?})",
                 asset.name, asset.size, asset.sha256
@@ -33,6 +34,10 @@ fn live_fetch_releases_and_install_latest() {
         .find(|release| release.latest)
         .expect("une version stable récente");
     let asset = latest.asset.as_ref().expect("un fichier Windows");
+    assert!(
+        latest.commit.is_some(),
+        "le commit de la dernière version doit être connu"
+    );
     println!("Installation de {} ({})…", latest.tag, asset.name);
 
     let unique = format!(

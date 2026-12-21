@@ -233,6 +233,7 @@ mod tests {
     fn release_for(url: String, body: &[u8], sha256: Option<String>) -> ReleaseInfo {
         ReleaseInfo {
             tag: "v9.9.9".to_string(),
+            commit: Some("2e73e5ff7e056e21ab2287cc966248d38f3c38a1".to_string()),
             title: "Astralith v9.9.9".to_string(),
             published_at: "2026-12-21T18:28:33Z".to_string(),
             prerelease: false,

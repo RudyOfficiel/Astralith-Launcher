@@ -1,7 +1,7 @@
 import { CheckCircle2, Sparkles } from "lucide-react";
 
 import { cn } from "../lib/cn";
-import { formatBytes, formatDate } from "../lib/format";
+import { formatBytes, formatDate, shortCommit } from "../lib/format";
 import type { ReleaseInfo } from "../types";
 
 interface VersionCardProps {
@@ -79,7 +79,18 @@ export function VersionCard({
             )}
           </span>
           <span className="mt-1.5 flex items-center gap-1.5 text-[12px] text-white/45">
-            <span>{formatDate(release.publishedAt)}</span>
+            <span className="shrink-0">{formatDate(release.publishedAt)}</span>
+            {release.commit && (
+              <>
+                <span className="shrink-0 text-white/20">·</span>
+                <span
+                  className="shrink-0 font-mono text-[11.5px] text-white/50"
+                  title={`Commit ${release.commit}`}
+                >
+                  commit {shortCommit(release.commit)}
+                </span>
+              </>
+            )}
             {release.title && release.title !== release.tag && (
               <>
                 <span className="text-white/20">·</span>

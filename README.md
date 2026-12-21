@@ -10,7 +10,10 @@ Il permet de :
 
 - **choisir son pseudo** au premier lancement (3 à 16 lettres, chiffres, tirets ou tirets bas),
   puis de le modifier à tout moment ;
-- **choisir sa version du jeu** parmi les releases publiées sur GitHub (de la v0.1.0 à la dernière) ;
+- **choisir sa version du jeu** parmi les releases publiées sur GitHub (de la v0.1.0 à la dernière),
+  avec le commit associé à chaque version ;
+- **voir arriver les nouvelles versions tout seul** : le lanceur vérifie GitHub toutes les heures et
+  met la liste à jour sans rien redémarrer ;
 - **télécharger la version choisie** depuis le lanceur, avec barre de progression, annulation
   possible et vérification de l'empreinte SHA-256 publiée par GitHub ;
 - **jouer** : la version installée est lancée directement depuis le lanceur.
@@ -26,7 +29,13 @@ Captures prises dans l'aperçu navigateur (téléchargement et lancement simulé
 ## Comportement
 
 - Les versions publiées sont lues sur l'API GitHub (`releases`, 50 maximum, brouillons exclus).
-  Le fichier Windows choisi est le `.exe` de la release (`.msi` en secours).
+  Le fichier Windows choisi est le `.exe` de la release (`.msi` en secours). Le commit de chaque
+  version vient de l'API `tags` du jeu (étiquette → commit).
+- **Vérification automatique toutes les heures** : dans l'application de bureau, un thread du
+  moteur Rust interroge GitHub une fois par heure, met la liste en cache et envoie la liste à
+  l'interface (événement `releases://updated`) quand elle a changé. L'interface affiche alors les
+  nouvelles versions avec leur commit et un message « Nouvelle version du jeu ». Dans l'aperçu
+  navigateur, une minuterie de la page fait la même vérification.
 - Données du lanceur, sous `%APPDATA%\com.astralith.launcher` :
   - `launcher.json` : pseudo et version sélectionnée ;
   - `installed.json` : versions installées (nom du fichier, taille, SHA-256, date) ;

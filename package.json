@@ -1,7 +1,7 @@
 {
   "name": "astralith-launcher",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.1.0",
   "license": "MIT",
   "description": "Astralith Launcher — lanceur simple pour le jeu Astralith",
   "type": "module",

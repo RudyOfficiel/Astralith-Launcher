@@ -24,3 +24,8 @@ export function formatBytes(bytes: number): string {
   }
   return `${numberFormatter.format(bytes / (1024 * 1024))} Mo`;
 }
+
+/** Empreinte complète d'un commit → « 2e73e5f » (7 premiers caractères). */
+export function shortCommit(sha: string): string {
+  return sha.slice(0, 7);
+}
